@@ -1,0 +1,17 @@
+# Upstream Git hosts. Only hosts listed here can ever be reached.
+# A repository is addressed through the proxy as /<provider>/<repository>.git
+providers:
+  bitbucket-internal:
+    base_url: https://bitbucket.company.com/scm/
+    authentication: bearer
+
+  github:
+    base_url: https://github.com/
+    authentication: basic
+    # Used when the stored secret holds only a token.
+    username: x-access-token
+
+  gitlab:
+    base_url: https://gitlab.company.com/
+    authentication: basic
+    username: oauth2

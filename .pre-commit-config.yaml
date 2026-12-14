@@ -1,0 +1,28 @@
+# Hooks for prek (https://prek.j178.dev/). Install with `just hooks`.
+# The tools run through uv, so their versions come from uv.lock.
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: uv run ruff check --fix
+        language: system
+        types: [python]
+      - id: ruff-format
+        name: ruff format
+        entry: uv run ruff format
+        language: system
+        types: [python]
+      - id: pyrefly
+        name: pyrefly
+        entry: uv run pyrefly check
+        language: system
+        types: [python]
+        pass_filenames: false
+      - id: pytest
+        name: pytest (no Docker)
+        entry: uv run pytest -q -m "not gitea"
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
