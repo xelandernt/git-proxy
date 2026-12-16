@@ -4,7 +4,7 @@ dynamic = ["version"]
 description = "Git credential proxy: lets sandboxed agents use plain Git without holding upstream credentials."
 readme = "README.md"
 license = { file = "LICENSE" }
-requires-python = ">=3.13"
+requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115",
     "uvicorn>=0.32",
@@ -57,7 +57,7 @@ markers = ["gitea: needs Docker; runs the Git CLI against a real Gitea"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py313"
+target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP", "S"]

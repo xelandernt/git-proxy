@@ -29,7 +29,7 @@ read it.
 import asyncio
 import math
 from collections.abc import Mapping
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeAlias
 
 from .models import Repository, Token
 
@@ -38,7 +38,7 @@ if TYPE_CHECKING:
     from types_aiobotocore_dynamodb.type_defs import AttributeValueTypeDef, QueryInputTypeDef
     from types_aiobotocore_kms import KMSClient
 
-type Item = dict[str, AttributeValueTypeDef]
+Item: TypeAlias = "dict[str, AttributeValueTypeDef]"
 
 REPOSITORIES = "repositories"
 HASH_INDEX = "token_hash"

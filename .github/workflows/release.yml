@@ -1,7 +1,8 @@
 name: Release
 
 # Publishing a GitHub release with a tag like v0.2.0 builds version 0.2.0 (via hatch-vcs),
-# uploads it to PyPI and attaches the sdist and wheel to the release.
+# uploads it to PyPI and attaches the sdist and wheel to the release. The Gitea
+# tests (too slow for every push) run first; nothing is published if they fail.
 on:
   release:
     types: [published]
@@ -10,7 +11,25 @@ permissions:
   contents: read
 
 jobs:
+  test-gitea:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Test against Gitea in Docker
+        run: uv run pytest -m gitea
+
   build:
+    needs: test-gitea
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

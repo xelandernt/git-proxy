@@ -14,7 +14,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  check:
+  lint:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -36,5 +36,28 @@ jobs:
       - name: Type-check
         run: just typecheck
 
-      - name: Test (including Gitea in Docker)
-        run: just test-all
+  test:
+    name: test (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+          python-version: ${{ matrix.python }}
+
+      - uses: extractions/setup-just@v4
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Test
+        run: just test
+

@@ -9,7 +9,7 @@ import secrets
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Generic, TypeVar
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -60,7 +60,11 @@ class CreatedToken(TokenView):
     token: str
 
 
-class Page[T](BaseModel):
+T = TypeVar("T")
+M = TypeVar("M", bound=BaseModel)
+
+
+class Page(BaseModel, Generic[T]):
     items: list[T]
     # Pass as ``after`` to get the next page. None when this is the last one.
     next: str | None
@@ -76,13 +80,13 @@ After = Annotated[
 ]
 
 
-def page_of[T](found: list[T], limit: int, key: Callable[[T], str]) -> Page[T]:
+def page_of(found: list[T], limit: int, key: Callable[[T], str]) -> Page[T]:
     """Build a page from a lookup that asked for one item more than ``limit``."""
     items = found[:limit]
     return Page(items=items, next=key(items[-1]) if len(found) > limit else None)
 
 
-def merged[M: BaseModel](current: M, update: BaseModel) -> M:
+def merged(current: M, update: BaseModel) -> M:
     """Apply the fields an update sets and validate the result as a whole."""
     try:
         return current.model_validate(current.model_dump() | update.model_dump(exclude_unset=True))

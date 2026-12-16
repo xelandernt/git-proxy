@@ -47,7 +47,7 @@ git clone https://github.com/acme/backend.git    # goes through the proxy
 
 ## Prerequisites
 
-- Python 3.13+, [uv](https://docs.astral.sh/uv/) and [just](https://just.systems/)
+- Python 3.11+, [uv](https://docs.astral.sh/uv/) and [just](https://just.systems/)
 - Docker, for the acceptance tests against Gitea and for building the image
 
 ## Run
