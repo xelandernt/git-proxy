@@ -1,40 +1,36 @@
-"""The CLI's session commands against a management API on a local port."""
+"""The CLI's repository and token commands against a management API on a local port."""
 
 import json
 from typing import Any
 
 import pytest
 
-from git_proxy.audit import LoggingAuditSink
 from git_proxy.cli import app
 from git_proxy.config import Settings
 from git_proxy.management import create_management_app
 from git_proxy.proxy import Services
-from git_proxy.sessions import InMemorySessionStore
 
-from .conftest import FakeCredentialStore, ServerThread
-from .test_management import policy
+from .conftest import ServerThread
+from .test_management import REPOSITORY, UPSTREAM_SECRET, token_request
 
 
 @pytest.fixture
 def url(monkeypatch):
-    settings = Settings(
-        management_token="mgmt",
-        providers={
-            "bitbucket-internal": {
-                "base_url": "https://bitbucket.example.com/scm/",
-                "authentication": "bearer",
-            }
-        },
-    )
-    services = Services(
-        settings, InMemorySessionStore(), FakeCredentialStore({}), LoggingAuditSink()
-    )
-    server = ServerThread(create_management_app(services))
+    server = ServerThread(create_management_app(Services(Settings(management_token="mgmt"))))
     monkeypatch.setenv("GIT_PROXY_MANAGEMENT_URL", server.start())
     monkeypatch.setenv("GIT_PROXY_MANAGEMENT_TOKEN", "mgmt")
     yield
     server.stop()
+
+
+@pytest.fixture
+def write(tmp_path):
+    def write(name: str, content: Any) -> str:
+        path = tmp_path / name
+        path.write_text(json.dumps(content))
+        return str(path)
+
+    return write
 
 
 def run(capsys, *args: str) -> Any:
@@ -43,38 +39,51 @@ def run(capsys, *args: str) -> Any:
     return json.loads(out) if out else None
 
 
-def test_session_commands(url, capsys, tmp_path):
-    policy_file = tmp_path / "policy.json"
-    policy_file.write_text(json.dumps(policy()))
+def test_repository_and_token_commands(url, capsys, write):
+    created = run(capsys, "repository", "create", write("repository.json", REPOSITORY))
+    assert created["name"] == "backend"
+    assert UPSTREAM_SECRET not in json.dumps(created)
+    assert run(capsys, "repository", "list") == {"items": [created], "next": None}
+    run(capsys, "repository", "create", write("second.json", REPOSITORY | {"name": "second"}))
+    first_page = run(capsys, "repository", "list", "--limit", "1")
+    assert first_page == {"items": [created], "next": "backend"}
+    rest = run(capsys, "repository", "list", "--limit", "1", "--after", first_page["next"])
+    assert [r["name"] for r in rest["items"]] == ["second"]
+    assert run(capsys, "repository", "get", "backend") == created
 
-    created = run(capsys, "session", "create", str(policy_file))
-    assert created["token"]
-    session_id = created["id"]
+    changes = write("changes.json", {"permissions": ["read"]})
+    assert run(capsys, "repository", "update", "backend", changes)["permissions"] == ["read"]
 
-    assert run(capsys, "session", "get", session_id)["policy"]["sandbox_id"] == "sandbox-123"
+    token = run(capsys, "token", "create", "backend", write("token.json", token_request()))
+    assert token["token"]
+    token_id = token["id"]
+    assert [t["id"] for t in run(capsys, "token", "list", "backend")["items"]] == [token_id]
+    assert run(capsys, "token", "list", "backend", "--after", token_id)["items"] == []
+    assert run(capsys, "token", "get", "backend", token_id)["permissions"] is None
 
-    changes = tmp_path / "changes.json"
-    changes.write_text(json.dumps({"repositories": []}))
-    assert (
-        run(capsys, "session", "update", session_id, str(changes))["policy"]["repositories"] == []
-    )
+    narrower = write("narrower.json", {"permissions": ["read"]})
+    updated = run(capsys, "token", "update", "backend", token_id, narrower)
+    assert updated["permissions"] == ["read"]
 
-    assert run(capsys, "session", "audit", session_id) == []
-    assert run(capsys, "session", "revoke", session_id) is None
+    assert run(capsys, "token", "revoke", "backend", token_id) is None
     with pytest.raises(SystemExit, match="404"):
-        run(capsys, "session", "get", session_id)
+        run(capsys, "token", "get", "backend", token_id)
+
+    assert run(capsys, "repository", "delete", "backend") is None
+    with pytest.raises(SystemExit, match="404"):
+        run(capsys, "repository", "get", "backend")
 
 
-def test_errors_are_reported(url, capsys, tmp_path, monkeypatch):
-    bad = tmp_path / "bad.json"
-    bad.write_text(json.dumps(policy(expires_at="2020-01-01T00:00:00Z")))
+def test_errors_are_reported(url, capsys, write, monkeypatch):
+    run(capsys, "repository", "create", write("repository.json", REPOSITORY))
+    expired = write("expired.json", token_request(expires_at="2020-01-01T00:00:00Z"))
     with pytest.raises(SystemExit, match="422"):
-        run(capsys, "session", "create", str(bad))
+        run(capsys, "token", "create", "backend", expired)
 
     monkeypatch.setenv("GIT_PROXY_MANAGEMENT_TOKEN", "wrong")
     with pytest.raises(SystemExit, match="401"):
-        run(capsys, "session", "get", "x")
+        run(capsys, "repository", "get", "backend")
 
     monkeypatch.delenv("GIT_PROXY_MANAGEMENT_TOKEN")
     with pytest.raises(SystemExit, match="GIT_PROXY_MANAGEMENT_TOKEN"):
-        run(capsys, "session", "get", "x")
+        run(capsys, "repository", "get", "backend")

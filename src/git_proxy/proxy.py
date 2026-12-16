@@ -3,11 +3,10 @@
 import base64
 import binascii
 import logging
-import time
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from http.cookiejar import Cookie, CookieJar
 
 import anyio
 import httpx2
@@ -15,11 +14,15 @@ from fastapi import FastAPI, Request
 from starlette.requests import ClientDisconnect
 from starlette.responses import PlainTextResponse, Response, StreamingResponse
 
-from .audit import AuditSink
 from .config import Settings
-from .credentials import CredentialError, CredentialStore
-from .models import AuditEvent, Permission, Session, normalize_repository
-from .sessions import SessionStore, hash_token
+from .models import NAME, Permission
+from .stores import (
+    InMemoryRepositoryStore,
+    InMemoryTokenStore,
+    RepositoryStore,
+    TokenStore,
+    hash_token,
+)
 
 logger = logging.getLogger("git_proxy")
 
@@ -46,49 +49,27 @@ RESPONSE_HEADERS = (
 )
 
 
+class NoCookies(CookieJar):
+    """Stores nothing. One client serves every repository, so a cookie kept from
+    one upstream response would be sent along with another repository's credential."""
+
+    def set_cookie(self, cookie: Cookie) -> None:
+        pass
+
+
 @dataclass
 class Services:
+    """What the two apps share. Pass your own stores to keep state elsewhere."""
+
     settings: Settings
-    sessions: SessionStore
-    credentials: CredentialStore
-    audit: AuditSink
+    repositories: RepositoryStore = field(default_factory=InMemoryRepositoryStore)
+    tokens: TokenStore = field(default_factory=InMemoryTokenStore)
 
 
 @dataclass
 class Target:
-    provider: str
     repository: str
     service: str
-
-
-@dataclass
-class Exchange:
-    """What is known about one request, accumulated for its audit event."""
-
-    started: float = field(default_factory=time.monotonic)
-    session: Session | None = None
-    target: Target | None = None
-    bytes_received: int = 0
-    bytes_sent: int = 0
-
-    def event(self, status: int, reason: str | None) -> AuditEvent:
-        policy = self.session.policy if self.session else None
-        return AuditEvent(
-            timestamp=datetime.now(UTC),
-            session_id=self.session.id if self.session else None,
-            sandbox_id=policy.sandbox_id if policy else None,
-            tenant_id=policy.tenant_id if policy else None,
-            task_id=policy.task_id if policy else None,
-            provider=self.target.provider if self.target else None,
-            repository=self.target.repository if self.target else None,
-            operation=self.target.service if self.target else None,
-            authorization="denied" if reason else "allowed",
-            reason=reason,
-            http_status=status,
-            duration_ms=int((time.monotonic() - self.started) * 1000),
-            bytes_received=self.bytes_received,
-            bytes_sent=self.bytes_sent,
-        )
 
 
 def parse_target(request: Request) -> Target | None:
@@ -106,11 +87,11 @@ def parse_target(request: Request) -> Target | None:
         return None
     if service not in SERVICES:
         return None
-    provider, _, rest = repo_path.strip("/").partition("/")
-    repository = normalize_repository(rest)
-    if not provider or repository is None:
+    # /app.git, or /app as Git sends it when the remote was given without the suffix.
+    name = repo_path.removeprefix("/").removesuffix(".git")
+    if not NAME.fullmatch(name):
         return None
-    return Target(provider=provider, repository=repository, service=service)
+    return Target(repository=name, service=service)
 
 
 def basic_password(request: Request) -> str | None:
@@ -123,6 +104,10 @@ def basic_password(request: Request) -> str | None:
         return None
     _, separator, password = decoded.partition(":")
     return password if separator and password else None
+
+
+def deny(status: int, reason: str, headers: dict[str, str] | None = None) -> Response:
+    return PlainTextResponse(reason + "\n", status_code=status, headers=headers)
 
 
 def create_git_app(services: Services) -> FastAPI:
@@ -138,6 +123,7 @@ def create_git_app(services: Services) -> FastAPI:
         follow_redirects=False,
         trust_env=False,
     )
+    http.cookies.jar = NoCookies()
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncGenerator[None]:
@@ -151,108 +137,83 @@ def create_git_app(services: Services) -> FastAPI:
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    async def deny(
-        exchange: Exchange, status: int, reason: str, headers: dict[str, str] | None = None
-    ) -> Response:
-        await services.audit.record(exchange.event(status, reason))
-        return PlainTextResponse(reason + "\n", status_code=status, headers=headers)
-
     @app.api_route("/{path:path}", methods=["GET", "POST"])
     async def git(request: Request) -> Response:
-        exchange = Exchange()
-        exchange.target = target = parse_target(request)
-
         # 1. Authenticate the sandbox.
-        token = basic_password(request)
-        if token is None:
-            return await deny(
-                exchange,
-                401,
-                "authentication required",
-                {"WWW-Authenticate": 'Basic realm="git-proxy"'},
+        value = basic_password(request)
+        if value is None:
+            return deny(
+                401, "authentication required", {"WWW-Authenticate": 'Basic realm="git-proxy"'}
             )
         try:
-            session = await services.sessions.get_by_token_hash(hash_token(token))
+            token = await services.tokens.get_by_hash(hash_token(value))
+            repository = await services.repositories.get(token.repository) if token else None
         except Exception:
-            logger.exception("session store failure")
-            return await deny(exchange, 503, "session lookup failed")
-        if session is None:
-            return await deny(exchange, 401, "invalid or revoked token")
-        exchange.session = session
-        if session.is_expired():
-            return await deny(exchange, 401, "session expired")
+            logger.exception("store failure")
+            return deny(503, "token lookup failed")
+        if token is None:
+            return deny(401, "invalid or revoked token")
+        if token.is_expired():
+            return deny(401, "token expired")
 
         # 2. Authorize the repository and operation.
+        target = parse_target(request)
         if target is None:
-            return await deny(exchange, 404, "unsupported endpoint")
-        provider = settings.providers.get(target.provider)
-        grant = session.policy.grant_for(target.provider, target.repository)
-        if provider is None or grant is None:
-            return await deny(exchange, 403, "repository not authorized")
-        if SERVICES[target.service] not in grant.permissions:
-            return await deny(exchange, 403, f"{SERVICES[target.service]} access not authorized")
+            return deny(404, "unsupported endpoint")
+        if repository is None or repository.name != target.repository:
+            return deny(403, "repository not authorized")
+        permission = SERVICES[target.service]
+        if not token.allows(permission, repository):
+            return deny(403, f"{permission} access not authorized")
 
         # 3. Swap in the upstream credential.
-        try:
-            credential = await services.credentials.get(grant.credential_ref)
-            authorization = credential.authorization_header(provider)
-        except CredentialError as exc:
-            logger.error("credential lookup failed: %s", exc)
-            return await deny(exchange, 502, "upstream credential unavailable")
-        except Exception:
-            logger.exception("credential store failure")
-            return await deny(exchange, 502, "upstream credential unavailable")
-
         headers = {k: request.headers[k] for k in REQUEST_HEADERS if k in request.headers}
-        headers["authorization"] = authorization
+        headers["authorization"] = repository.authorization_header()
 
-        async def request_body() -> AsyncIterator[bytes]:
-            async for chunk in request.stream():
-                exchange.bytes_received += len(chunk)
-                yield chunk
-
-        url = provider.repository_url(target.repository)
         if request.method == "GET":
             upstream_request = http.build_request(
-                "GET", f"{url}/info/refs", params={"service": target.service}, headers=headers
+                "GET",
+                f"{repository.url}/info/refs",
+                params={"service": target.service},
+                headers=headers,
             )
         else:
             upstream_request = http.build_request(
-                "POST", f"{url}/{target.service}", headers=headers, content=request_body()
+                "POST",
+                f"{repository.url}/{target.service}",
+                headers=headers,
+                content=request.stream(),
             )
 
         # 4. Forward and stream the response back.
         try:
             upstream = await http.send(upstream_request, stream=True)
         except ClientDisconnect:
-            await services.audit.record(exchange.event(499, None))
             return Response(status_code=499)
         except httpx2.TimeoutException:
-            return await deny(exchange, 504, "upstream timed out")
+            return deny(504, "upstream timed out")
         except httpx2.HTTPError as exc:
             logger.error("upstream request failed: %s", type(exc).__name__)
-            return await deny(exchange, 502, "upstream unreachable")
+            return deny(502, "upstream unreachable")
 
         if upstream.status_code != 200:
             await upstream.aclose()
             status = upstream.status_code
             if status == 401:
-                return await deny(exchange, 502, "upstream rejected the proxy's credential")
+                return deny(502, "upstream rejected the proxy's credential")
             if status < 400:
                 # Redirects and anything else unexpected are not followed.
-                return await deny(exchange, 502, f"unexpected upstream status {status}")
-            return await deny(exchange, status, f"upstream returned {status}")
+                return deny(502, f"unexpected upstream status {status}")
+            return deny(status, f"upstream returned {status}")
 
         async def response_body() -> AsyncIterator[bytes]:
             try:
                 async for chunk in upstream.aiter_raw():
-                    exchange.bytes_sent += len(chunk)
                     yield chunk
             finally:
-                # Shielded so cleanup and the audit event survive a client disconnect.
+                # Shielded so the upstream connection is released on a client disconnect.
                 with anyio.CancelScope(shield=True):
                     await upstream.aclose()
-                    await services.audit.record(exchange.event(200, None))
 
         return StreamingResponse(
             response_body(),

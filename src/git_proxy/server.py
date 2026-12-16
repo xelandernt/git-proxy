@@ -1,31 +1,20 @@
-"""Wire the pieces together and run the Git endpoint and the management API on separate ports."""
+"""Run the Git endpoint and the management API on separate ports."""
 
 import asyncio
 
 import uvicorn
 
-from .audit import LoggingAuditSink
-from .config import Settings
-from .credentials import SecretsManagerCredentialStore
 from .management import create_management_app
 from .proxy import Services, create_git_app
-from .sessions import InMemorySessionStore
 
 
-def build_services(settings: Settings) -> Services:
-    return Services(
-        settings=settings,
-        sessions=InMemorySessionStore(),
-        credentials=SecretsManagerCredentialStore(
-            region_name=settings.aws_region,
-            cache_seconds=settings.credential_cache_seconds,
-        ),
-        audit=LoggingAuditSink(settings.audit_events_per_session),
-    )
+async def serve(services: Services) -> None:
+    """Serve both apps until stopped.
 
-
-async def serve(settings: Settings) -> None:
-    services = build_services(settings)
+    ``Services(settings)`` keeps repositories and tokens in memory. Pass your
+    own stores to it to keep them somewhere else.
+    """
+    settings = services.settings
     servers = [
         uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_config=None))
         for app, host, port in (

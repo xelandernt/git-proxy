@@ -1,17 +1,17 @@
-# Upstream Git hosts. Only hosts listed here can ever be reached.
-# A repository is addressed through the proxy as /<provider>/<repository>.git
-providers:
-  bitbucket-internal:
-    base_url: https://bitbucket.company.com/scm/
-    authentication: bearer
+# Launch settings only, all optional. The values below are the defaults.
+#
+# Repositories, upstream secrets and tokens are not configured here: they are
+# managed at runtime through the management API.
+#
+# The management token is not accepted in this file. Set it in the
+# GIT_PROXY_MANAGEMENT_TOKEN environment variable.
 
-  github:
-    base_url: https://github.com/
-    authentication: basic
-    # Used when the stored secret holds only a token.
-    username: x-access-token
+git_host: 0.0.0.0
+git_port: 8080
 
-  gitlab:
-    base_url: https://gitlab.company.com/
-    authentication: basic
-    username: oauth2
+management_host: 0.0.0.0
+management_port: 8081
+
+upstream_connect_timeout_seconds: 10
+# Longest silence tolerated on an upstream connection, not a total limit.
+upstream_idle_timeout_seconds: 300

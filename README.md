@@ -1,9 +1,9 @@
 # git-proxy
 
 A Git credential proxy. Sandboxed AI agents use the plain Git CLI against the
-proxy with a temporary token; the proxy checks the token against an access
-policy, swaps in the real upstream credential and forwards the request. The
-upstream credential never enters the sandbox.
+proxy with a temporary token; the proxy checks the token, swaps in the real
+upstream credential and forwards the request. The upstream credential never
+enters the sandbox.
 
 It forwards Git Smart HTTP only (`clone`, `fetch`, `pull`, `push`, `ls-remote`,
 shallow clones), so it works with any host that speaks it: Bitbucket Data
@@ -11,34 +11,49 @@ Center, GitHub, GitLab, Gitea.
 
 ## How it works
 
-1. The control plane creates a session through the management API, giving the
-   repositories and permissions the sandbox may use. It gets back a token.
-2. The sandbox uses the token as the HTTP Basic password (any username):
+1. The control plane registers a repository through the management API: a
+   name, the upstream URL, the upstream secret and the permissions (`read`,
+   `write`) the proxy may ever grant on it.
+2. It creates a token for that repository, with an expiry and optionally a
+   subset of the repository's permissions. The token only works against the
+   proxy.
+3. The sandbox uses the token as the HTTP Basic password (any username). A
+   repository named `backend` is served at `/backend.git`:
 
    ```bash
-   git clone https://sandbox:<token>@git-proxy.internal/bitbucket-internal/PROJECT/backend.git
+   git clone https://sandbox:<token>@git-proxy.internal/backend.git
    ```
 
-3. For every request the proxy authenticates the token, checks the repository
-   and operation against the policy, reads the upstream credential from AWS
-   Secrets Manager, replaces the `Authorization` header and streams the request
-   and response through.
-4. The control plane revokes the session, or it expires.
+4. For every request the proxy authenticates the token, checks the repository
+   and operation, replaces the `Authorization` header with the upstream
+   credential and streams the request and response through.
+5. The control plane revokes the token, or it expires.
 
 Git traffic and the management API are served on separate ports (8080 and
 8081) so that sandboxes can be given network access to the first only.
 
+### Keeping the upstream URL in the sandbox
+
+A sandbox can go on using the upstream URL everywhere, in remotes, scripts and
+submodules, with one Git rule per repository that redirects it to the proxy:
+
+```bash
+git config --global \
+  url."https://sandbox:<token>@git-proxy.internal/backend.git".insteadOf \
+  "https://github.com/acme/backend.git"
+
+git clone https://github.com/acme/backend.git    # goes through the proxy
+```
+
 ## Prerequisites
 
 - Python 3.13+, [uv](https://docs.astral.sh/uv/) and [just](https://just.systems/)
-- AWS credentials that allow `secretsmanager:GetSecretValue` on the referenced secrets
-- Docker, for the acceptance tests and for building the image
+- Docker, for the acceptance tests against Gitea and for building the image
 
 ## Run
 
 ```bash
 uv sync
-cp config.example.yaml config.yaml          # edit the provider list
 export GIT_PROXY_MANAGEMENT_TOKEN=<long random string>
 uv run git-proxy serve
 ```
@@ -47,47 +62,34 @@ Or as a container:
 
 ```bash
 docker build -t git-proxy .
-docker run -p 8080:8080 -p 8081:8081 \
-  -v ./config.yaml:/app/config.yaml:ro \
-  -e GIT_PROXY_MANAGEMENT_TOKEN -e AWS_REGION \
-  git-proxy
+docker run -p 8080:8080 -p 8081:8081 -e GIT_PROXY_MANAGEMENT_TOKEN git-proxy
 ```
 
-Put TLS termination in front of both ports.
+The proxy starts with no repositories. Put TLS termination in front of both ports.
 
 ## Configuration
 
-Read with pydantic-settings from environment variables (prefix `GIT_PROXY_`)
-and a YAML file. Environment variables win.
+Configuration only says how the proxy is launched. Repositories, upstream
+secrets and tokens are managed at runtime through the management API and
+cannot be put in the config file.
+
+Settings are read with pydantic-settings from environment variables (prefix
+`GIT_PROXY_`) and an optional YAML file. Environment variables win.
 
 | Setting | Default | Purpose |
 |---|---|---|
-| `GIT_PROXY_CONFIG_FILE` | `config.yaml` | Path of the YAML file |
-| `providers` | none | Upstream hosts, see `config.example.yaml` |
-| `GIT_PROXY_MANAGEMENT_TOKEN` | required | Bearer token for the management API |
+| `GIT_PROXY_MANAGEMENT_TOKEN` | required | Bearer token for the management API. Environment only, not empty |
+| `GIT_PROXY_CONFIG_FILE` | `config.yaml` | Path of the YAML file. The file may be absent |
 | `GIT_PROXY_GIT_HOST` / `GIT_PROXY_GIT_PORT` | `0.0.0.0` / `8080` | Git traffic listener |
 | `GIT_PROXY_MANAGEMENT_HOST` / `GIT_PROXY_MANAGEMENT_PORT` | `0.0.0.0` / `8081` | Management listener |
-| `GIT_PROXY_AWS_REGION` | AWS default chain | Region of Secrets Manager |
-| `GIT_PROXY_CREDENTIAL_CACHE_SECONDS` | `60` | How long a fetched upstream credential is reused |
 | `GIT_PROXY_UPSTREAM_CONNECT_TIMEOUT_SECONDS` | `10` | Upstream connect timeout |
 | `GIT_PROXY_UPSTREAM_IDLE_TIMEOUT_SECONDS` | `300` | Longest silence allowed on an upstream connection |
-| `GIT_PROXY_AUDIT_EVENTS_PER_SESSION` | `1000` | Audit events kept in memory per session |
-| `GIT_PROXY_ALLOW_INSECURE_UPSTREAM` | `false` | Allow `http://` upstreams. Local testing only |
+| `GIT_PROXY_ALLOW_INSECURE_UPSTREAM` | `false` | Allow repositories with an `http://` upstream. Local testing only |
 
-Any setting can also go in the YAML file under its lowercase name without the prefix.
-
-### Upstream credentials
-
-A policy's `credential_ref` is the name or ARN of a Secrets Manager secret. Its
-value is one of:
-
-```json
-{"token": "..."}
-{"username": "...", "password": "..."}
-```
-
-or a plain string holding a token. With `authentication: basic` and a
-token-only secret, the provider's `username` is used.
+Every setting except the management token can also go in the YAML file under
+its lowercase name without the prefix; see `config.example.yaml`. The proxy
+refuses to start if the file holds the management token or any key it does not
+know.
 
 ## Management API
 
@@ -96,76 +98,148 @@ Interactive docs are at `/docs` on the management port.
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| `POST` | `/api/v1/sessions` | Create a session; the response holds the token, once |
-| `GET` | `/api/v1/sessions/{id}` | Session metadata |
-| `PATCH` | `/api/v1/sessions/{id}` | Replace `repositories` and/or `expires_at` |
-| `DELETE` | `/api/v1/sessions/{id}` | Revoke |
-| `GET` | `/api/v1/sessions/{id}/audit` | Recent audit events |
+| `POST` | `/api/v1/repositories` | Register a repository |
+| `GET` | `/api/v1/repositories` | List repositories |
+| `GET` | `/api/v1/repositories/{name}` | Show a repository |
+| `PATCH` | `/api/v1/repositories/{name}` | Change any field but the name |
+| `DELETE` | `/api/v1/repositories/{name}` | Delete a repository and revoke its tokens |
+| `POST` | `/api/v1/repositories/{name}/tokens` | Create a token; the response holds its value, once |
+| `GET` | `/api/v1/repositories/{name}/tokens` | List a repository's tokens |
+| `GET` | `/api/v1/repositories/{name}/tokens/{id}` | Show a token |
+| `PATCH` | `/api/v1/repositories/{name}/tokens/{id}` | Change `expires_at` and/or `permissions` |
+| `DELETE` | `/api/v1/repositories/{name}/tokens/{id}` | Revoke a token |
 | `GET` | `/health`, `/ready` | Liveness and readiness (also on the Git port) |
 
-The same calls are available from the CLI, which reads the token from
-`GIT_PROXY_MANAGEMENT_TOKEN` and the address from `--url` or
-`GIT_PROXY_MANAGEMENT_URL` (default `http://localhost:8081`):
+No response ever contains an upstream secret, and a token's value is returned
+only when it is created.
 
-```bash
-git-proxy session create policy.json     # or "-" to read the policy from stdin
-git-proxy session get <id>
-git-proxy session update <id> changes.json
-git-proxy session audit <id>
-git-proxy session revoke <id>
+The two list calls return pages, repositories in order of name and tokens in
+order of id:
+
+```json
+{"items": [...], "next": "backend"}
 ```
 
-Each prints the API's JSON response; `create` is the only one that shows the
-token. A policy looks like this:
+`limit` sets the page size (default 100, at most 1000). To get the next page,
+pass the response's `next` as `after`; `next` is `null` on the last page.
+
+### Repositories
 
 ```json
 {
-  "sandbox_id": "sandbox-123",
-  "tenant_id": "tenant-456",
-  "task_id": "TCK-123",
-  "expires_at": "2027-01-15T12:00:00Z",
-  "repositories": [{
-    "provider": "bitbucket-internal",
-    "repository": "PROJECT/backend",
-    "permissions": ["read", "write"],
-    "credential_ref": "secrets/bitbucket/backend"
-  }]
+  "name": "backend",
+  "upstream_url": "https://github.com/acme/backend.git",
+  "authentication": "basic",
+  "username": "x-access-token",
+  "secret": "<upstream token or password>",
+  "permissions": ["read", "write"]
 }
 ```
 
-Access is per repository: `read` allows fetching, `write` allows pushing. A
-policy that sets `allowed_push_refs`, `allow_force_push: false` or
-`allow_delete: false` is rejected with 422, because the proxy does not inspect
-pushes. Enforce branch rules on the Git host.
+- `name` is one path segment of letters, digits, `.`, `_` and `-`. It is the
+  repository's address at the proxy (`/<name>.git`) and cannot be changed.
+- `upstream_url` is the repository's own clone URL. It must use `https` and
+  hold no credentials.
+- `authentication` is how the secret is sent upstream: `bearer`, or `basic`
+  together with a `username`.
+- `secret` must not hold control characters or surrounding whitespace, such as
+  a trailing newline read from a file. A bearer secret must be ASCII.
+- `permissions` is the most any token of this repository can do: `read` allows
+  fetching, `write` allows pushing.
+
+The same upstream repository can be registered under several names, for
+example with different secrets.
+
+### Tokens
+
+```json
+{
+  "expires_at": "2027-01-15T12:00:00Z",
+  "permissions": ["read"]
+}
+```
+
+`expires_at` is required. `permissions` must be a subset of the repository's;
+leave it out, or set it to `null`, and the token follows the repository and
+can do whatever the repository allows.
+
+The repository's permissions are applied on every request. Narrowing them
+narrows all existing tokens immediately, including tokens that were created
+with more.
+
+An expired token cannot be changed or brought back (409); create a new one.
+
+Unknown fields are rejected with 422 on every call, so a mistyped
+`permissions` cannot silently create an unrestricted token.
+
+### CLI
+
+The same calls are available from the CLI, which reads the management token
+from `GIT_PROXY_MANAGEMENT_TOKEN` and the address from `--url` or
+`GIT_PROXY_MANAGEMENT_URL` (default `http://localhost:8081`):
+
+```bash
+git-proxy repository create repository.json    # or "-" to read JSON from stdin
+git-proxy repository list                      # --limit N --after <next> to page
+git-proxy repository get backend
+git-proxy repository update backend changes.json
+git-proxy repository delete backend
+
+git-proxy token create backend token.json
+git-proxy token list backend
+git-proxy token get backend <id>
+git-proxy token update backend <id> changes.json
+git-proxy token revoke backend <id>
+```
+
+Each prints the API's JSON response; `token create` is the only one that shows
+a token's value. Repository definitions are read from a file or stdin so that
+the upstream secret stays out of the command line.
 
 ## Responses a Git client can see
 
 | Status | Meaning |
 |---|---|
-| 401 | No token, unknown or revoked token, or expired session |
-| 403 | Repository or operation not in the policy |
+| 401 | No token, unknown or revoked token, or expired token |
+| 403 | The token belongs to another repository, or the operation is not permitted |
 | 404 | Not one of the four Smart HTTP endpoints |
-| 502 / 504 | Upstream credential unavailable, upstream unreachable, redirect, or timeout |
+| 502 / 504 | Upstream rejected the proxy's credential (its 401), is unreachable, redirected, or timed out |
+| 503 | The token or repository store failed |
 
-## Audit
+Any other upstream error status is passed through unchanged, so a 403 or 404
+can also come from the upstream itself, for example when the stored credential
+lacks access to the repository.
 
-Every Git request, allowed or denied, is written as one JSON line by the
-`git_proxy.audit` logger. That log is the durable record. The audit endpoint
-serves a bounded in-memory copy.
+## Use as a package
 
-## Extending
+Repositories and tokens are kept behind two small interfaces, each a
+`typing.Protocol`, in `git_proxy.stores`:
 
-Three small interfaces, each a `typing.Protocol`:
+- `RepositoryStore`: repositories, including their upstream secrets.
+- `TokenStore`: tokens, by id and by the hash of their value.
 
-- `git_proxy.sessions.SessionStore`: where sessions live. Shipped: in memory,
-  so sessions are lost on restart and not shared between replicas.
-- `git_proxy.credentials.CredentialStore`: where upstream credentials come
-  from. Shipped: AWS Secrets Manager.
-- `git_proxy.audit.AuditSink`: where audit events go. Shipped: log lines plus
-  an in-memory buffer.
+Both list in pages (`page(after=..., limit=...)`), so a store never has to
+load everything at once.
 
-Pass your own implementations in `git_proxy.proxy.Services`; see
-`git_proxy/server.py` for the wiring.
+The implementations shipped keep everything in memory, so state is lost on
+restart and not shared between replicas. To keep it somewhere else, implement
+the interfaces and pass the instances in from Python:
+
+```python
+import asyncio
+
+from git_proxy.config import Settings
+from git_proxy.proxy import Services
+from git_proxy.server import serve
+
+services = Services(Settings(), repositories=MyRepositoryStore(), tokens=MyTokenStore())
+asyncio.run(serve(services))
+```
+
+A store that persists repositories holds upstream secrets and is responsible
+for protecting them at rest. `git_proxy.proxy.create_git_app` and
+`git_proxy.management.create_management_app` return the two ASGI apps if you
+want to serve them yourself.
 
 ## Develop
 
@@ -192,6 +266,6 @@ If `git` on your `PATH` is a wrapper, point the tests at the real binary with
 
 ## Not included
 
-Ref-level rules (branch, tag, force-push, delete), Git LFS, SSH transport,
-rate limiting, OpenTelemetry, and recording Git-level push outcomes separately
-from the HTTP status.
+A persistent store, encryption of secrets at rest, audit logging, tokens that
+span several repositories, ref-level rules (branch, tag, force-push, delete),
+Git LFS, SSH transport, rate limiting and OpenTelemetry.

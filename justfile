@@ -10,7 +10,7 @@ install:
 hooks:
     uv run prek install --hook-type pre-commit --hook-type pre-push
 
-# Run the proxy. Needs config.yaml and GIT_PROXY_MANAGEMENT_TOKEN.
+# Run the proxy. Needs GIT_PROXY_MANAGEMENT_TOKEN; config.yaml is optional.
 serve *args:
     uv run git-proxy serve {{ args }}
 

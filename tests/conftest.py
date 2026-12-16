@@ -2,7 +2,6 @@
 
 The upstream is ``git http-backend`` and, when Docker is available, a real Gitea."""
 
-import json
 import os
 import shutil
 import subprocess
@@ -17,12 +16,9 @@ import httpx2
 import pytest
 import uvicorn
 
-from git_proxy.audit import LoggingAuditSink
-from git_proxy.config import Provider, Settings
-from git_proxy.credentials import Credential, CredentialError, parse_secret
+from git_proxy.config import Settings
 from git_proxy.management import create_management_app
 from git_proxy.proxy import Services, create_git_app
-from git_proxy.sessions import InMemorySessionStore
 
 from .http_backend import create_app
 
@@ -31,9 +27,10 @@ ADMIN = "proxy-admin"
 ADMIN_PASSWORD = "Adm1n-pass-for-tests"
 MANAGEMENT_TOKEN = "management-token-for-tests"
 UPSTREAM_PASSWORD = "upstream-password-for-tests"
-PROVIDER = "upstream"
 ORG = "PROJECT"
-REPOSITORIES = [f"{ORG}/backend", f"{ORG}/shared-library", f"{ORG}/secret"]
+# Name at the proxy -> path at the upstream.
+BACKEND, LIBRARY, SECRET = "backend", "shared-library", "secret"
+REPOSITORIES = {name: f"{ORG}/{name}" for name in (BACKEND, LIBRARY, SECRET)}
 # The real Git CLI. Override if `git` on PATH is a wrapper.
 GIT = os.environ.get("GIT_PROXY_TEST_GIT") or shutil.which("git") or "git"
 
@@ -63,12 +60,11 @@ class Upstream:
     url: str
     username: str
     password: str  # the upstream credential the sandbox must never see
+    # Branch names of a repository, given its name at the proxy.
     branches: Callable[[str], set[str]]
 
-    @property
-    def secret(self) -> str:
-        """The credential as it would be stored in Secrets Manager."""
-        return json.dumps({"username": self.username, "password": self.password})
+    def repository_url(self, name: str) -> str:
+        return f"{self.url}/{REPOSITORIES[name]}.git"
 
 
 def _clean_git_env(home: Path) -> dict[str, str]:
@@ -98,13 +94,13 @@ def _http_backend(root: Path) -> Iterator[Upstream]:
     (seed / "README.md").write_text("# test\n")
     run("add", ".", cwd=seed)
     run("commit", "-m", "Initial commit", cwd=seed)
-    for repository in REPOSITORIES:
-        bare = root / "repos" / f"{repository}.git"
+    for path in REPOSITORIES.values():
+        bare = root / "repos" / f"{path}.git"
         run("clone", "--bare", str(seed), str(bare))
         run("config", "http.receivepack", "true", cwd=bare)
 
-    def branches(repository: str) -> set[str]:
-        bare = root / "repos" / f"{repository}.git"
+    def branches(name: str) -> set[str]:
+        bare = root / "repos" / f"{REPOSITORIES[name]}.git"
         return set(run("for-each-ref", "--format=%(refname:short)", "refs/heads", cwd=bare).split())
 
     server = ServerThread(create_app(GIT, root / "repos", "upstream-user", UPSTREAM_PASSWORD))
@@ -163,20 +159,21 @@ def _gitea() -> Iterator[Upstream]:
             return response
 
         api("POST", "/orgs", json={"username": ORG})
-        for repository in REPOSITORIES:
+        for name in REPOSITORIES:
             api(
                 "POST",
                 f"/orgs/{ORG}/repos",
                 json={
-                    "name": repository.split("/")[1],
+                    "name": name,
                     "private": True,
                     "auto_init": True,
                     "default_branch": "main",
                 },
             )
 
-        def branches(repository: str) -> set[str]:
-            return {b["name"] for b in api("GET", f"/repos/{repository}/branches").json()}
+        def branches(name: str) -> set[str]:
+            path = f"/repos/{REPOSITORIES[name]}/branches"
+            return {b["name"] for b in api("GET", path).json()}
 
         yield Upstream(url, ADMIN, token, branches)
 
@@ -192,64 +189,38 @@ def upstream(request, tmp_path_factory) -> Iterator[Upstream]:
         yield from _http_backend(tmp_path_factory.mktemp("upstream"))
 
 
-class FakeCredentialStore:
-    """Stands in for AWS Secrets Manager; secrets use the same format."""
-
-    def __init__(self, secrets: dict[str, str]) -> None:
-        self.secrets = secrets
-
-    async def get(self, credential_ref: str) -> Credential:
-        if credential_ref not in self.secrets:
-            raise CredentialError(f"no secret {credential_ref!r}")
-        return parse_secret(self.secrets[credential_ref])
+@pytest.fixture(autouse=True)
+def no_local_config_file(monkeypatch, tmp_path) -> None:
+    """Keep a developer's own config.yaml out of the tests."""
+    monkeypatch.setenv("GIT_PROXY_CONFIG_FILE", str(tmp_path / "absent.yaml"))
 
 
 @dataclass
 class Proxy:
+    """The proxy on local ports, with the three upstream repositories registered."""
+
     git_url: str
     management: httpx2.Client
     services: Services
 
-    def create_session(self, repositories: dict[str, list[str]], **overrides) -> dict:
-        """Create a session granting ``{"PROJECT/backend": ["read", "write"], ...}``."""
-        policy = {
-            "sandbox_id": "sandbox-123",
-            "tenant_id": "tenant-456",
-            "task_id": "TCK-123",
-            "expires_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat(),
-            "repositories": [
-                {
-                    "provider": PROVIDER,
-                    "repository": repository,
-                    "permissions": permissions,
-                    "credential_ref": "secrets/upstream",
-                }
-                for repository, permissions in repositories.items()
-            ],
-        } | overrides
-        response = self.management.post("/api/v1/sessions", json=policy)
+    def create_token(self, repository: str, permissions: list[str] | None = None, **fields) -> dict:
+        """Create a token for a repository; no permissions means all the repository allows."""
+        request = {"expires_at": (datetime.now(UTC) + timedelta(hours=1)).isoformat()} | fields
+        if permissions is not None:
+            request["permissions"] = permissions
+        response = self.management.post(f"/api/v1/repositories/{repository}/tokens", json=request)
         assert response.status_code == 201, response.text
         return response.json()
 
     def remote(self, repository: str, token: str | None) -> str:
         scheme, _, host = self.git_url.partition("://")
         auth = f"sandbox:{token}@" if token else ""
-        return f"{scheme}://{auth}{host}/{PROVIDER}/{repository}.git"
+        return f"{scheme}://{auth}{host}/{repository}.git"
 
 
 @pytest.fixture
 def proxy(upstream: Upstream) -> Iterator[Proxy]:
-    settings = Settings(
-        providers={PROVIDER: Provider(base_url=upstream.url, authentication="basic")},
-        management_token=MANAGEMENT_TOKEN,
-        allow_insecure_upstream=True,
-    )
-    services = Services(
-        settings=settings,
-        sessions=InMemorySessionStore(),
-        credentials=FakeCredentialStore({"secrets/upstream": upstream.secret}),
-        audit=LoggingAuditSink(),
-    )
+    services = Services(Settings(management_token=MANAGEMENT_TOKEN, allow_insecure_upstream=True))
     git_server = ServerThread(create_git_app(services))
     management_server = ServerThread(create_management_app(services))
     git_url = git_server.start()
@@ -259,6 +230,19 @@ def proxy(upstream: Upstream) -> Iterator[Proxy]:
         headers={"Authorization": f"Bearer {MANAGEMENT_TOKEN}"},
         trust_env=False,
     ) as management:
+        for name in REPOSITORIES:
+            response = management.post(
+                "/api/v1/repositories",
+                json={
+                    "name": name,
+                    "upstream_url": upstream.repository_url(name),
+                    "authentication": "basic",
+                    "username": upstream.username,
+                    "secret": upstream.password,
+                    "permissions": ["read", "write"],
+                },
+            )
+            assert response.status_code == 201, response.text
         yield Proxy(git_url=git_url, management=management, services=services)
     git_server.stop()
     management_server.stop()

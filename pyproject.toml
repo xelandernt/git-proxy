@@ -11,7 +11,6 @@ dependencies = [
     "httpx2>=2.18",
     "pydantic>=2.9",
     "pydantic-settings[yaml]>=2.6",
-    "boto3>=1.35",
     "cyclopts>=5.7.6",
 ]
 
