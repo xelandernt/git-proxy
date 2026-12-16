@@ -4,7 +4,7 @@
 # managed at runtime through the management API.
 #
 # The management token is not accepted in this file. Set it in the
-# GIT_PROXY_MANAGEMENT_TOKEN environment variable.
+# GITAIRLOCK_MANAGEMENT_TOKEN environment variable.
 
 git_host: 0.0.0.0
 git_port: 8080

@@ -1,5 +1,5 @@
 [project]
-name = "git-proxy"
+name = "gitairlock"
 version = "0.1.0"
 description = "Git credential proxy: lets sandboxed agents use plain Git without holding upstream credentials."
 readme = "README.md"
@@ -15,7 +15,7 @@ dependencies = [
 ]
 
 [project.scripts]
-git-proxy = "git_proxy.cli:main"
+gitairlock = "gitairlock.cli:main"
 
 [project.optional-dependencies]
 dynamodb = [
@@ -30,7 +30,7 @@ dev = [
     "ruff>=0.8",
     "pyrefly>=1.5.3",
     "prek>=0.6.1",
-    "git-proxy[dynamodb]",
+    "gitairlock[dynamodb]",
     "moto[dynamodb]>=5.2.7",
     "flask>=3.1.3",
     "flask-cors>=6.0.5",
@@ -42,7 +42,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/git_proxy"]
+packages = ["src/gitairlock"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -66,4 +66,4 @@ project-includes = ["src", "tests"]
 search-path = ["src", "."]
 
 [tool.uv.sources]
-git-proxy = { workspace = true }
+gitairlock = { workspace = true }

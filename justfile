@@ -12,9 +12,9 @@ install:
 hooks:
     uv run prek install --hook-type pre-commit --hook-type pre-push
 
-# Run the proxy. Needs GIT_PROXY_MANAGEMENT_TOKEN; config.yaml is optional.
+# Run the proxy. Needs GITAIRLOCK_MANAGEMENT_TOKEN; config.yaml is optional.
 serve *args:
-    uv run git-proxy serve {{ args }}
+    uv run gitairlock serve {{ args }}
 
 # Lint with ruff.
 lint:

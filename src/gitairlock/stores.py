@@ -1,9 +1,9 @@
 """Where repositories and tokens are kept.
 
 ``Store`` is the interface. ``InMemoryStore`` is the default: its contents are
-lost on restart and are not shared between replicas. ``git_proxy.dynamodb``
+lost on restart and are not shared between replicas. ``gitairlock.dynamodb``
 has a store that keeps them in DynamoDB. To keep them somewhere else, implement
-the interface and pass an instance to ``git_proxy.proxy.Services``.
+the interface and pass an instance to ``gitairlock.proxy.Services``.
 """
 
 import hashlib

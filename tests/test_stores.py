@@ -1,7 +1,7 @@
 """The store contract, checked against the in-memory store and the DynamoDB one.
 
 DynamoDB and KMS are moto's server on a local port. Set
-``GIT_PROXY_TEST_DYNAMODB_URL`` to use another DynamoDB endpoint instead, for
+``GITAIRLOCK_TEST_DYNAMODB_URL`` to use another DynamoDB endpoint instead, for
 example DynamoDB Local.
 """
 
@@ -20,12 +20,12 @@ from moto.server import ThreadedMotoServer
 from types_aiobotocore_dynamodb import DynamoDBClient
 from types_aiobotocore_kms import KMSClient
 
-from git_proxy.config import Settings
-from git_proxy.dynamodb import DynamoDBStore, KMSEncryption, create_table
-from git_proxy.management import create_management_app
-from git_proxy.models import Repository, Token
-from git_proxy.proxy import Services, create_git_app
-from git_proxy.stores import hash_token, new_token
+from gitairlock.config import Settings
+from gitairlock.dynamodb import DynamoDBStore, KMSEncryption, create_table
+from gitairlock.management import create_management_app
+from gitairlock.models import Repository, Token
+from gitairlock.proxy import Services, create_git_app
+from gitairlock.stores import hash_token, new_token
 
 from .test_management import AUTH, REPOSITORY, UPSTREAM_SECRET, token_request
 
@@ -43,14 +43,14 @@ def moto_url():
 
 @pytest.fixture(scope="session")
 def dynamodb_url(moto_url):
-    return os.environ.get("GIT_PROXY_TEST_DYNAMODB_URL") or moto_url
+    return os.environ.get("GITAIRLOCK_TEST_DYNAMODB_URL") or moto_url
 
 
 @asynccontextmanager
 async def new_table(url: str) -> AsyncGenerator[tuple[DynamoDBClient, str]]:
     """A client and the name of an empty table, deleted afterwards."""
     async with get_session().create_client("dynamodb", endpoint_url=url, **AWS) as client:
-        table = f"git-proxy-test-{uuid.uuid4().hex}"
+        table = f"gitairlock-test-{uuid.uuid4().hex}"
         await create_table(client, table)
         yield client, table
         await client.delete_table(TableName=table)

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-git-proxy lets a sandboxed agent use the plain Git CLI against a private
+gitairlock lets a sandboxed agent use the plain Git CLI against a private
 repository without holding the repository's credential. The sandbox gets a
 temporary token that only the proxy accepts. The proxy checks the token, swaps
 in the real upstream credential and forwards the request.
@@ -13,7 +13,7 @@ sandbox ids or task ids in the model.
 ## Overview
 
 ```
- sandbox                        git-proxy                         upstream Git host
+ sandbox                        gitairlock                         upstream Git host
  git CLI  -- token (Basic) -->  Git port 8080       -- secret -->  GitHub, Bitbucket,
                                   |                                GitLab, Gitea
                                   |  reads
@@ -37,7 +37,7 @@ the launch settings and the store.
 | `proxy.py` | The Git app: authenticate, authorize, swap the credential, forward |
 | `management.py` | The management API under `/api/v1` |
 | `server.py` | `serve(services)`: runs both apps |
-| `cli.py` | `git-proxy serve`, and `repository` and `token` commands that call the API |
+| `cli.py` | `gitairlock serve`, and `repository` and `token` commands that call the API |
 
 ## Data model
 
@@ -104,13 +104,13 @@ any time, so whether one could be revived must not depend on when that happens.
 Configuration only says how the process is launched: hosts, ports, timeouts.
 Repositories, secrets and tokens exist only at runtime, through the API.
 
-Settings come from `GIT_PROXY_` environment variables and an optional YAML
+Settings come from `GITAIRLOCK_` environment variables and an optional YAML
 file. The management token is accepted from the environment only and must not
 be empty. The proxy refuses to start if the file holds the management token or
 a key it does not know, and names the key without printing its value.
 
 Which store is used is not a setting. It is passed to `Services` from Python.
-`git-proxy serve` always uses the in-memory store.
+`gitairlock serve` always uses the in-memory store.
 
 ## Storage
 
@@ -209,5 +209,5 @@ Security choices in the code:
 - Forwarding tests check what crosses the proxy against an upstream that
   records it.
 - Store tests run one contract against the in-memory store and the DynamoDB
-  store, with and without KMS, on moto. `GIT_PROXY_TEST_DYNAMODB_URL` points
+  store, with and without KMS, on moto. `GITAIRLOCK_TEST_DYNAMODB_URL` points
   them at another endpoint, such as DynamoDB Local.

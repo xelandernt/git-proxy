@@ -705,7 +705,7 @@ wheels = [
 ]
 
 [[package]]
-name = "git-proxy"
+name = "gitairlock"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
@@ -726,7 +726,7 @@ dynamodb = [
 dev = [
     { name = "flask" },
     { name = "flask-cors" },
-    { name = "git-proxy", extra = ["dynamodb"] },
+    { name = "gitairlock", extra = ["dynamodb"] },
     { name = "moto", extra = ["dynamodb"] },
     { name = "prek" },
     { name = "pyrefly" },
@@ -753,7 +753,7 @@ provides-extras = ["dynamodb"]
 dev = [
     { name = "flask", specifier = ">=3.1.3" },
     { name = "flask-cors", specifier = ">=6.0.5" },
-    { name = "git-proxy", extras = ["dynamodb"], editable = "." },
+    { name = "gitairlock", extras = ["dynamodb"], editable = "." },
     { name = "moto", extras = ["dynamodb"], specifier = ">=5.2.7" },
     { name = "prek", specifier = ">=0.6.1" },
     { name = "pyrefly", specifier = ">=1.5.3" },

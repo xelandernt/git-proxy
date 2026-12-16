@@ -6,9 +6,9 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from git_proxy.config import Settings
-from git_proxy.models import Repository, Token
-from git_proxy.stores import InMemoryStore, hash_token, new_token
+from gitairlock.config import Settings
+from gitairlock.models import Repository, Token
+from gitairlock.stores import InMemoryStore, hash_token, new_token
 
 
 def repository(**overrides) -> Repository:
@@ -38,9 +38,9 @@ def token(**overrides) -> Token:
 def test_settings_from_yaml_file_and_environment(tmp_path, monkeypatch):
     config = tmp_path / "config.yaml"
     config.write_text("git_port: 9000\nmanagement_port: 9002\n")
-    monkeypatch.setenv("GIT_PROXY_CONFIG_FILE", str(config))
-    monkeypatch.setenv("GIT_PROXY_MANAGEMENT_TOKEN", "from-env")
-    monkeypatch.setenv("GIT_PROXY_GIT_PORT", "9001")
+    monkeypatch.setenv("GITAIRLOCK_CONFIG_FILE", str(config))
+    monkeypatch.setenv("GITAIRLOCK_MANAGEMENT_TOKEN", "from-env")
+    monkeypatch.setenv("GITAIRLOCK_GIT_PORT", "9001")
 
     settings = Settings()
 
@@ -51,14 +51,14 @@ def test_settings_from_yaml_file_and_environment(tmp_path, monkeypatch):
 
 
 def test_config_file_is_optional(monkeypatch):
-    monkeypatch.setenv("GIT_PROXY_MANAGEMENT_TOKEN", "from-env")
+    monkeypatch.setenv("GITAIRLOCK_MANAGEMENT_TOKEN", "from-env")
     assert Settings().git_port == 8080
 
 
 @pytest.mark.parametrize(
     ("content", "message"),
     [
-        ("management_token: in-a-file\n", "GIT_PROXY_MANAGEMENT_TOKEN"),
+        ("management_token: in-a-file\n", "GITAIRLOCK_MANAGEMENT_TOKEN"),
         # Proxy logic does not belong in the file; an old config fails loudly.
         ("providers:\n  github:\n    base_url: https://github.com/\n", "providers"),
         ("repositories: []\n", "repositories"),
@@ -67,8 +67,8 @@ def test_config_file_is_optional(monkeypatch):
 def test_config_file_holds_launch_settings_only(tmp_path, monkeypatch, content, message):
     config = tmp_path / "config.yaml"
     config.write_text(content)
-    monkeypatch.setenv("GIT_PROXY_CONFIG_FILE", str(config))
-    monkeypatch.setenv("GIT_PROXY_MANAGEMENT_TOKEN", "from-env")
+    monkeypatch.setenv("GITAIRLOCK_CONFIG_FILE", str(config))
+    monkeypatch.setenv("GITAIRLOCK_MANAGEMENT_TOKEN", "from-env")
 
     with pytest.raises(ValueError, match=message):
         Settings()
@@ -77,7 +77,7 @@ def test_config_file_holds_launch_settings_only(tmp_path, monkeypatch, content, 
 def test_unknown_config_keys_are_named_without_their_values(tmp_path, monkeypatch):
     config = tmp_path / "config.yaml"
     config.write_text("managment_token: s3cret-typo\n")
-    monkeypatch.setenv("GIT_PROXY_CONFIG_FILE", str(config))
+    monkeypatch.setenv("GITAIRLOCK_CONFIG_FILE", str(config))
 
     with pytest.raises(ValueError, match="managment_token") as error:
         Settings(management_token="x")
@@ -101,7 +101,7 @@ def test_tokens_are_hashed():
 def test_example_config_is_valid_and_shows_the_defaults(monkeypatch):
     defaults = Settings(management_token="x")
     example = Path(__file__).parent.parent / "config.example.yaml"
-    monkeypatch.setenv("GIT_PROXY_CONFIG_FILE", str(example))
+    monkeypatch.setenv("GITAIRLOCK_CONFIG_FILE", str(example))
 
     assert "\ngit_port: 8080\n" in example.read_text()
     assert Settings(management_token="x").model_dump() == defaults.model_dump()

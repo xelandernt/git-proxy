@@ -13,9 +13,9 @@ from cyclopts import App, Parameter
 
 from .config import CONFIG_FILE_ENV
 
-TOKEN_ENV = "GIT_PROXY_MANAGEMENT_TOKEN"  # noqa: S105 - the variable's name, not a secret
+TOKEN_ENV = "GITAIRLOCK_MANAGEMENT_TOKEN"  # noqa: S105 - the variable's name, not a secret
 
-app = App(name="git-proxy", help="Git credential proxy for sandboxed agents.")
+app = App(name="gitairlock", help="Git credential proxy for sandboxed agents.")
 repository = App(name="repository", help="Manage the repositories a running proxy can reach.")
 token = App(name="token", help="Manage the tokens of a repository on a running proxy.")
 app.command(repository)
@@ -25,7 +25,7 @@ Url = Annotated[
     str,
     Parameter(
         name="--url",
-        env_var="GIT_PROXY_MANAGEMENT_URL",
+        env_var="GITAIRLOCK_MANAGEMENT_URL",
         help="Address of the management API.",
     ),
 ]
@@ -41,7 +41,7 @@ def serve(config: Path | None = None) -> None:
     Parameters
     ----------
     config
-        YAML file with launch settings. Defaults to $GIT_PROXY_CONFIG_FILE, then config.yaml.
+        YAML file with launch settings. Defaults to $GITAIRLOCK_CONFIG_FILE, then config.yaml.
     """
     if config is not None:
         if not config.is_file():

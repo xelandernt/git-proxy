@@ -5,10 +5,10 @@ from typing import Any
 
 import pytest
 
-from git_proxy.cli import app
-from git_proxy.config import Settings
-from git_proxy.management import create_management_app
-from git_proxy.proxy import Services
+from gitairlock.cli import app
+from gitairlock.config import Settings
+from gitairlock.management import create_management_app
+from gitairlock.proxy import Services
 
 from .conftest import ServerThread
 from .test_management import REPOSITORY, UPSTREAM_SECRET, token_request
@@ -17,8 +17,8 @@ from .test_management import REPOSITORY, UPSTREAM_SECRET, token_request
 @pytest.fixture
 def url(monkeypatch):
     server = ServerThread(create_management_app(Services(Settings(management_token="mgmt"))))
-    monkeypatch.setenv("GIT_PROXY_MANAGEMENT_URL", server.start())
-    monkeypatch.setenv("GIT_PROXY_MANAGEMENT_TOKEN", "mgmt")
+    monkeypatch.setenv("GITAIRLOCK_MANAGEMENT_URL", server.start())
+    monkeypatch.setenv("GITAIRLOCK_MANAGEMENT_TOKEN", "mgmt")
     yield
     server.stop()
 
@@ -80,10 +80,10 @@ def test_errors_are_reported(url, capsys, write, monkeypatch):
     with pytest.raises(SystemExit, match="422"):
         run(capsys, "token", "create", "backend", expired)
 
-    monkeypatch.setenv("GIT_PROXY_MANAGEMENT_TOKEN", "wrong")
+    monkeypatch.setenv("GITAIRLOCK_MANAGEMENT_TOKEN", "wrong")
     with pytest.raises(SystemExit, match="401"):
         run(capsys, "repository", "get", "backend")
 
-    monkeypatch.delenv("GIT_PROXY_MANAGEMENT_TOKEN")
-    with pytest.raises(SystemExit, match="GIT_PROXY_MANAGEMENT_TOKEN"):
+    monkeypatch.delenv("GITAIRLOCK_MANAGEMENT_TOKEN")
+    with pytest.raises(SystemExit, match="GITAIRLOCK_MANAGEMENT_TOKEN"):
         run(capsys, "repository", "get", "backend")

@@ -3,8 +3,8 @@
 Only how the proxy is started lives here. Repositories, upstream secrets and
 tokens are managed at runtime through the management API.
 
-Values come from environment variables (prefix ``GIT_PROXY_``) and from a YAML
-file whose path is given by ``GIT_PROXY_CONFIG_FILE`` (default ``config.yaml``).
+Values come from environment variables (prefix ``GITAIRLOCK_``) and from a YAML
+file whose path is given by ``GITAIRLOCK_CONFIG_FILE`` (default ``config.yaml``).
 Environment variables win over the file. The file is optional and must not
 hold the management token.
 """
@@ -20,7 +20,7 @@ from pydantic_settings import (
     YamlConfigSettingsSource,
 )
 
-CONFIG_FILE_ENV = "GIT_PROXY_CONFIG_FILE"
+CONFIG_FILE_ENV = "GITAIRLOCK_CONFIG_FILE"
 
 
 class LaunchFile(YamlConfigSettingsSource):
@@ -32,7 +32,7 @@ class LaunchFile(YamlConfigSettingsSource):
         if "management_token" in keys:
             raise ValueError(
                 "management_token must not be in the config file; "
-                "set GIT_PROXY_MANAGEMENT_TOKEN instead"
+                "set GITAIRLOCK_MANAGEMENT_TOKEN instead"
             )
         # Checked here so that the error names the keys without printing their values.
         unknown = sorted(keys - self.settings_cls.model_fields.keys())
@@ -42,7 +42,7 @@ class LaunchFile(YamlConfigSettingsSource):
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="GIT_PROXY_", extra="forbid")
+    model_config = SettingsConfigDict(env_prefix="GITAIRLOCK_", extra="forbid")
 
     # The control plane sends this as a bearer token to the management API.
     management_token: SecretStr

@@ -7,11 +7,11 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from git_proxy.config import Settings
-from git_proxy.management import create_management_app
-from git_proxy.models import Token
-from git_proxy.proxy import Services, create_git_app
-from git_proxy.stores import hash_token
+from gitairlock.config import Settings
+from gitairlock.management import create_management_app
+from gitairlock.models import Token
+from gitairlock.proxy import Services, create_git_app
+from gitairlock.stores import hash_token
 
 from .conftest import ServerThread
 

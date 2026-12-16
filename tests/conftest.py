@@ -16,9 +16,9 @@ import httpx2
 import pytest
 import uvicorn
 
-from git_proxy.config import Settings
-from git_proxy.management import create_management_app
-from git_proxy.proxy import Services, create_git_app
+from gitairlock.config import Settings
+from gitairlock.management import create_management_app
+from gitairlock.proxy import Services, create_git_app
 
 from .http_backend import create_app
 
@@ -32,7 +32,7 @@ ORG = "PROJECT"
 BACKEND, LIBRARY, SECRET = "backend", "shared-library", "secret"
 REPOSITORIES = {name: f"{ORG}/{name}" for name in (BACKEND, LIBRARY, SECRET)}
 # The real Git CLI. Override if `git` on PATH is a wrapper.
-GIT = os.environ.get("GIT_PROXY_TEST_GIT") or shutil.which("git") or "git"
+GIT = os.environ.get("GITAIRLOCK_TEST_GIT") or shutil.which("git") or "git"
 
 
 class ServerThread:
@@ -192,7 +192,7 @@ def upstream(request, tmp_path_factory) -> Iterator[Upstream]:
 @pytest.fixture(autouse=True)
 def no_local_config_file(monkeypatch, tmp_path) -> None:
     """Keep a developer's own config.yaml out of the tests."""
-    monkeypatch.setenv("GIT_PROXY_CONFIG_FILE", str(tmp_path / "absent.yaml"))
+    monkeypatch.setenv("GITAIRLOCK_CONFIG_FILE", str(tmp_path / "absent.yaml"))
 
 
 @dataclass

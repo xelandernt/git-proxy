@@ -1,4 +1,4 @@
-# git-proxy
+# gitairlock
 
 A Git credential proxy. Sandboxed AI agents use the plain Git CLI against the
 proxy with a temporary token; the proxy checks the token, swaps in the real
@@ -21,7 +21,7 @@ Center, GitHub, GitLab, Gitea.
    repository named `backend` is served at `/backend.git`:
 
    ```bash
-   git clone https://sandbox:<token>@git-proxy.internal/backend.git
+   git clone https://sandbox:<token>@gitairlock.internal/backend.git
    ```
 
 4. For every request the proxy authenticates the token, checks the repository
@@ -39,7 +39,7 @@ submodules, with one Git rule per repository that redirects it to the proxy:
 
 ```bash
 git config --global \
-  url."https://sandbox:<token>@git-proxy.internal/backend.git".insteadOf \
+  url."https://sandbox:<token>@gitairlock.internal/backend.git".insteadOf \
   "https://github.com/acme/backend.git"
 
 git clone https://github.com/acme/backend.git    # goes through the proxy
@@ -54,15 +54,15 @@ git clone https://github.com/acme/backend.git    # goes through the proxy
 
 ```bash
 uv sync
-export GIT_PROXY_MANAGEMENT_TOKEN=<long random string>
-uv run git-proxy serve
+export GITAIRLOCK_MANAGEMENT_TOKEN=<long random string>
+uv run gitairlock serve
 ```
 
 Or as a container:
 
 ```bash
-docker build -t git-proxy .
-docker run -p 8080:8080 -p 8081:8081 -e GIT_PROXY_MANAGEMENT_TOKEN git-proxy
+docker build -t gitairlock .
+docker run -p 8080:8080 -p 8081:8081 -e GITAIRLOCK_MANAGEMENT_TOKEN gitairlock
 ```
 
 The proxy starts with no repositories. Put TLS termination in front of both ports.
@@ -74,17 +74,17 @@ secrets and tokens are managed at runtime through the management API and
 cannot be put in the config file.
 
 Settings are read with pydantic-settings from environment variables (prefix
-`GIT_PROXY_`) and an optional YAML file. Environment variables win.
+`GITAIRLOCK_`) and an optional YAML file. Environment variables win.
 
 | Setting | Default | Purpose |
 |---|---|---|
-| `GIT_PROXY_MANAGEMENT_TOKEN` | required | Bearer token for the management API. Environment only, not empty |
-| `GIT_PROXY_CONFIG_FILE` | `config.yaml` | Path of the YAML file. The file may be absent |
-| `GIT_PROXY_GIT_HOST` / `GIT_PROXY_GIT_PORT` | `0.0.0.0` / `8080` | Git traffic listener |
-| `GIT_PROXY_MANAGEMENT_HOST` / `GIT_PROXY_MANAGEMENT_PORT` | `0.0.0.0` / `8081` | Management listener |
-| `GIT_PROXY_UPSTREAM_CONNECT_TIMEOUT_SECONDS` | `10` | Upstream connect timeout |
-| `GIT_PROXY_UPSTREAM_IDLE_TIMEOUT_SECONDS` | `300` | Longest silence allowed on an upstream connection |
-| `GIT_PROXY_ALLOW_INSECURE_UPSTREAM` | `false` | Allow repositories with an `http://` upstream. Local testing only |
+| `GITAIRLOCK_MANAGEMENT_TOKEN` | required | Bearer token for the management API. Environment only, not empty |
+| `GITAIRLOCK_CONFIG_FILE` | `config.yaml` | Path of the YAML file. The file may be absent |
+| `GITAIRLOCK_GIT_HOST` / `GITAIRLOCK_GIT_PORT` | `0.0.0.0` / `8080` | Git traffic listener |
+| `GITAIRLOCK_MANAGEMENT_HOST` / `GITAIRLOCK_MANAGEMENT_PORT` | `0.0.0.0` / `8081` | Management listener |
+| `GITAIRLOCK_UPSTREAM_CONNECT_TIMEOUT_SECONDS` | `10` | Upstream connect timeout |
+| `GITAIRLOCK_UPSTREAM_IDLE_TIMEOUT_SECONDS` | `300` | Longest silence allowed on an upstream connection |
+| `GITAIRLOCK_ALLOW_INSECURE_UPSTREAM` | `false` | Allow repositories with an `http://` upstream. Local testing only |
 
 Every setting except the management token can also go in the YAML file under
 its lowercase name without the prefix; see `config.example.yaml`. The proxy
@@ -93,7 +93,7 @@ know.
 
 ## Management API
 
-All `/api/v1` calls need `Authorization: Bearer $GIT_PROXY_MANAGEMENT_TOKEN`.
+All `/api/v1` calls need `Authorization: Bearer $GITAIRLOCK_MANAGEMENT_TOKEN`.
 Interactive docs are at `/docs` on the management port.
 
 | Method | Endpoint | Purpose |
@@ -175,21 +175,21 @@ Unknown fields are rejected with 422 on every call, so a mistyped
 ### CLI
 
 The same calls are available from the CLI, which reads the management token
-from `GIT_PROXY_MANAGEMENT_TOKEN` and the address from `--url` or
-`GIT_PROXY_MANAGEMENT_URL` (default `http://localhost:8081`):
+from `GITAIRLOCK_MANAGEMENT_TOKEN` and the address from `--url` or
+`GITAIRLOCK_MANAGEMENT_URL` (default `http://localhost:8081`):
 
 ```bash
-git-proxy repository create repository.json    # or "-" to read JSON from stdin
-git-proxy repository list                      # --limit N --after <next> to page
-git-proxy repository get backend
-git-proxy repository update backend changes.json
-git-proxy repository delete backend
+gitairlock repository create repository.json    # or "-" to read JSON from stdin
+gitairlock repository list                      # --limit N --after <next> to page
+gitairlock repository get backend
+gitairlock repository update backend changes.json
+gitairlock repository delete backend
 
-git-proxy token create backend token.json
-git-proxy token list backend
-git-proxy token get backend <id>
-git-proxy token update backend <id> changes.json
-git-proxy token revoke backend <id>
+gitairlock token create backend token.json
+gitairlock token list backend
+gitairlock token get backend <id>
+gitairlock token update backend <id> changes.json
+gitairlock token revoke backend <id>
 ```
 
 Each prints the API's JSON response; `token create` is the only one that shows
@@ -213,39 +213,39 @@ lacks access to the repository.
 ## Use as a package
 
 Repositories and tokens are kept behind one small interface, `Store`, a
-`typing.Protocol` in `git_proxy.stores`. It stores repositories, including
+`typing.Protocol` in `gitairlock.stores`. It stores repositories, including
 their upstream secrets, and tokens, by id and by the hash of their value. Both
 are listed in pages, so a store never has to load everything at once.
 
 The default, `InMemoryStore`, loses its contents on restart and does not share
-them between replicas. `git-proxy serve` always uses it. To keep state
+them between replicas. `gitairlock serve` always uses it. To keep state
 somewhere else, pass another store in from Python: the DynamoDB one below, or
 your own implementation of the interface.
 
 ```python
 import asyncio
 
-from git_proxy.config import Settings
-from git_proxy.proxy import Services
-from git_proxy.server import serve
+from gitairlock.config import Settings
+from gitairlock.proxy import Services
+from gitairlock.server import serve
 
 asyncio.run(serve(Services(Settings(), MyStore())))
 ```
 
 A store that persists repositories holds upstream secrets and is responsible
-for protecting them at rest. `git_proxy.proxy.create_git_app` and
-`git_proxy.management.create_management_app` return the two ASGI apps if you
+for protecting them at rest. `gitairlock.proxy.create_git_app` and
+`gitairlock.management.create_management_app` return the two ASGI apps if you
 want to serve them yourself.
 
 ### DynamoDB
 
-`git_proxy.dynamodb.DynamoDBStore` keeps repositories and tokens in one
+`gitairlock.dynamodb.DynamoDBStore` keeps repositories and tokens in one
 DynamoDB table.
 Install the `dynamodb` extra, which adds
 [aiobotocore](https://aiobotocore.aio-libs.org/):
 
 ```bash
-uv add "git-proxy[dynamodb]"    # or: pip install "git-proxy[dynamodb]"
+uv add "gitairlock[dynamodb]"    # or: pip install "gitairlock[dynamodb]"
 ```
 
 ```python
@@ -253,12 +253,12 @@ import asyncio
 
 from aiobotocore.session import get_session
 
-from git_proxy.config import Settings
-from git_proxy.dynamodb import DynamoDBStore
-from git_proxy.proxy import Services
-from git_proxy.server import serve
+from gitairlock.config import Settings
+from gitairlock.dynamodb import DynamoDBStore
+from gitairlock.proxy import Services
+from gitairlock.server import serve
 
-TABLE = "git-proxy"
+TABLE = "gitairlock"
 
 
 async def main() -> None:
@@ -270,7 +270,7 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-`await git_proxy.dynamodb.create_table(client, TABLE)` creates the table,
+`await gitairlock.dynamodb.create_table(client, TABLE)` creates the table,
 billed per request. To create it yourself, it needs:
 
 | | Keys (all strings) | Used for |
@@ -283,8 +283,8 @@ Both indexes project all attributes. Turn on time to live for the attribute
 `ttl`, and DynamoDB removes expired tokens at no charge.
 
 - **Permissions.** The proxy needs `dynamodb:GetItem`, `PutItem`, `DeleteItem`
-  and `Query` on the table and its indexes (`table/git-proxy` and
-  `table/git-proxy/index/*`).
+  and `Query` on the table and its indexes (`table/gitairlock` and
+  `table/gitairlock/index/*`).
 - **Cost.** A Git request costs two reads: the token and its repository.
 - **Consistency.** Reads by repository name and by token id are strongly
   consistent, and replicas can share the table. DynamoDB updates the two
@@ -305,13 +305,13 @@ To also encrypt each secret before it is written, give the store a
 `KMSEncryption` with a KMS client and a symmetric key:
 
 ```python
-from git_proxy.dynamodb import KMSEncryption
+from gitairlock.dynamodb import KMSEncryption
 
 async with (
     get_session().create_client("dynamodb") as client,
     get_session().create_client("kms") as kms,
 ):
-    store = DynamoDBStore(client, TABLE, encryption=KMSEncryption(kms, "alias/git-proxy"))
+    store = DynamoDBStore(client, TABLE, encryption=KMSEncryption(kms, "alias/gitairlock"))
     await serve(Services(Settings(), store))
 ```
 
@@ -352,11 +352,11 @@ Local too when changing that store:
 
 ```bash
 docker run --rm -d -p 8000:8000 amazon/dynamodb-local
-GIT_PROXY_TEST_DYNAMODB_URL=http://localhost:8000 just test tests/test_stores.py
+GITAIRLOCK_TEST_DYNAMODB_URL=http://localhost:8000 just test tests/test_stores.py
 ```
 
 If `git` on your `PATH` is a wrapper, point the tests at the real binary with
-`GIT_PROXY_TEST_GIT=/usr/bin/git`.
+`GITAIRLOCK_TEST_GIT=/usr/bin/git`.
 
 ## Not included
 

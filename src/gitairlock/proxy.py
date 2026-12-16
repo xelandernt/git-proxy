@@ -18,7 +18,7 @@ from .config import Settings
 from .models import NAME, Permission
 from .stores import InMemoryStore, Store, hash_token
 
-logger = logging.getLogger("git_proxy")
+logger = logging.getLogger("gitairlock")
 
 SERVICES: dict[str, Permission] = {"git-upload-pack": "read", "git-receive-pack": "write"}
 
@@ -137,7 +137,7 @@ def create_git_app(services: Services) -> FastAPI:
         value = basic_password(request)
         if value is None:
             return deny(
-                401, "authentication required", {"WWW-Authenticate": 'Basic realm="git-proxy"'}
+                401, "authentication required", {"WWW-Authenticate": 'Basic realm="gitairlock"'}
             )
         try:
             token = await store.get_token_by_hash(hash_token(value))
