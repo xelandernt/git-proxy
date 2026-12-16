@@ -1,6 +1,6 @@
 [project]
 name = "gitairlock"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Git credential proxy: lets sandboxed agents use plain Git without holding upstream credentials."
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -38,8 +38,13 @@ dev = [
 ]
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling", "hatch-vcs"]
 build-backend = "hatchling.build"
+
+[tool.hatch.version]
+source = "vcs"
+# Used when there is no Git metadata, e.g. in a Docker build without .git.
+fallback-version = "0.0.0"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/gitairlock"]

@@ -706,7 +706,6 @@ wheels = [
 
 [[package]]
 name = "gitairlock"
-version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "cyclopts" },
