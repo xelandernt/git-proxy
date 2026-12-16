@@ -11,8 +11,8 @@ from .proxy import Services, create_git_app
 async def serve(services: Services) -> None:
     """Serve both apps until stopped.
 
-    ``Services(settings)`` keeps repositories and tokens in memory. Pass your
-    own stores to it to keep them somewhere else.
+    ``Services(settings)`` keeps repositories and tokens in memory. Pass a
+    store to it to keep them somewhere else.
     """
     settings = services.settings
     servers = [

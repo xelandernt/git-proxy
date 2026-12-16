@@ -76,7 +76,7 @@ def test_repository_lifecycle(api):
 async def test_updating_a_repository_keeps_what_is_not_mentioned(api, backend, services):
     assert api.patch(backend, json={"secret": "rotated"}).status_code == 200
 
-    stored = await services.repositories.get("backend")
+    stored = await services.store.get_repository("backend")
     assert stored.secret.get_secret_value() == "rotated"
     assert stored.permissions == ["read", "write"]
     assert stored.authorization_header() == "Bearer rotated"
@@ -128,6 +128,13 @@ def test_tokens_are_listed_in_pages_for_their_repository_only(api, backend):
 def test_page_size_is_bounded(api, backend, limit):
     assert api.get("/api/v1/repositories", params={"limit": limit}).status_code == 422
     assert api.get(f"{backend}/tokens", params={"limit": limit}).status_code == 422
+
+
+def test_the_page_cursor_is_bounded(api, backend):
+    # Longer than any name or id, and than a store's key may be.
+    for path in ("/api/v1/repositories", f"{backend}/tokens"):
+        assert api.get(path, params={"after": "a" * 255}).status_code == 200
+        assert api.get(path, params={"after": "a" * 256}).status_code == 422
 
 
 def test_the_upstream_secret_is_never_returned(api, backend):
@@ -202,7 +209,7 @@ async def test_deleting_a_repository_deletes_its_tokens(api, backend, services):
     token = api.post(f"{backend}/tokens", json=token_request()).json()
 
     assert api.delete(backend).status_code == 204
-    assert await services.tokens.page("backend", after=None, limit=10) == []
+    assert await services.store.page_tokens("backend", after=None, limit=10) == []
     assert api.post("/api/v1/repositories", json=REPOSITORY).status_code == 201
 
     assert api.get(f"{backend}/tokens").json() == {"items": [], "next": None}
@@ -218,11 +225,11 @@ async def test_a_new_repository_does_not_inherit_tokens_left_in_the_store(api, s
         created_at=now,
         expires_at=now + timedelta(hours=1),
     )
-    await services.tokens.put(leftover)
+    await services.store.put_token(leftover)
 
     assert api.post("/api/v1/repositories", json=REPOSITORY).status_code == 201
 
-    assert await services.tokens.get("leftover") is None
+    assert await services.store.get_token("leftover") is None
 
 
 @pytest.mark.parametrize("authorization", ["", "Bearer", "Bearer ", "Bearer wrong", "Basic mgmt"])
@@ -245,7 +252,7 @@ def test_every_api_route_needs_the_management_token(api, backend, authorization)
 async def test_only_the_hash_of_a_token_is_stored(api, backend, services):
     created = api.post(f"{backend}/tokens", json=token_request()).json()
 
-    stored = await services.tokens.get(created["id"])
+    stored = await services.store.get_token(created["id"])
 
     assert stored.token_hash == hash_token(created["token"])
     assert created["token"] not in stored.model_dump_json()
@@ -272,12 +279,12 @@ async def test_an_expired_token_cannot_be_revived(api, backend, services):
         created_at=now - timedelta(hours=2),
         expires_at=now - timedelta(hours=1),
     )
-    await services.tokens.put(expired)
+    await services.store.put_token(expired)
 
     response = api.patch(f"{backend}/tokens/expired", json=token_request())
 
     assert response.status_code == 409
-    assert (await services.tokens.get("expired")).is_expired()
+    assert (await services.store.get_token("expired")).is_expired()
 
 
 @pytest.mark.parametrize(

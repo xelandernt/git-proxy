@@ -16,13 +16,7 @@ from starlette.responses import PlainTextResponse, Response, StreamingResponse
 
 from .config import Settings
 from .models import NAME, Permission
-from .stores import (
-    InMemoryRepositoryStore,
-    InMemoryTokenStore,
-    RepositoryStore,
-    TokenStore,
-    hash_token,
-)
+from .stores import InMemoryStore, Store, hash_token
 
 logger = logging.getLogger("git_proxy")
 
@@ -59,11 +53,10 @@ class NoCookies(CookieJar):
 
 @dataclass
 class Services:
-    """What the two apps share. Pass your own stores to keep state elsewhere."""
+    """What the two apps share. Pass your own store to keep state elsewhere."""
 
     settings: Settings
-    repositories: RepositoryStore = field(default_factory=InMemoryRepositoryStore)
-    tokens: TokenStore = field(default_factory=InMemoryTokenStore)
+    store: Store = field(default_factory=InMemoryStore)
 
 
 @dataclass
@@ -112,6 +105,7 @@ def deny(status: int, reason: str, headers: dict[str, str] | None = None) -> Res
 
 def create_git_app(services: Services) -> FastAPI:
     settings = services.settings
+    store = services.store
 
     # trust_env=False: no proxy or netrc settings from the environment.
     # Redirects are never followed and TLS verification stays on.
@@ -146,8 +140,8 @@ def create_git_app(services: Services) -> FastAPI:
                 401, "authentication required", {"WWW-Authenticate": 'Basic realm="git-proxy"'}
             )
         try:
-            token = await services.tokens.get_by_hash(hash_token(value))
-            repository = await services.repositories.get(token.repository) if token else None
+            token = await store.get_token_by_hash(hash_token(value))
+            repository = await store.get_repository(token.repository) if token else None
         except Exception:
             logger.exception("store failure")
             return deny(503, "token lookup failed")

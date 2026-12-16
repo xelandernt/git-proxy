@@ -168,7 +168,7 @@ async def test_refusals_never_reach_the_upstream(harness):
     read_only = harness.token("backend", "upstream-secret", ["read"])
     other = harness.token("other", "other-secret")
     now = datetime.now(UTC)
-    await harness.services.tokens.put(
+    await harness.services.store.put_token(
         Token(
             id="expired",
             repository="backend",

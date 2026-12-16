@@ -212,18 +212,15 @@ lacks access to the repository.
 
 ## Use as a package
 
-Repositories and tokens are kept behind two small interfaces, each a
-`typing.Protocol`, in `git_proxy.stores`:
+Repositories and tokens are kept behind one small interface, `Store`, a
+`typing.Protocol` in `git_proxy.stores`. It stores repositories, including
+their upstream secrets, and tokens, by id and by the hash of their value. Both
+are listed in pages, so a store never has to load everything at once.
 
-- `RepositoryStore`: repositories, including their upstream secrets.
-- `TokenStore`: tokens, by id and by the hash of their value.
-
-Both list in pages (`page(after=..., limit=...)`), so a store never has to
-load everything at once.
-
-The implementations shipped keep everything in memory, so state is lost on
-restart and not shared between replicas. To keep it somewhere else, implement
-the interfaces and pass the instances in from Python:
+The default, `InMemoryStore`, loses its contents on restart and does not share
+them between replicas. `git-proxy serve` always uses it. To keep state
+somewhere else, pass another store in from Python: the DynamoDB one below, or
+your own implementation of the interface.
 
 ```python
 import asyncio
@@ -232,14 +229,101 @@ from git_proxy.config import Settings
 from git_proxy.proxy import Services
 from git_proxy.server import serve
 
-services = Services(Settings(), repositories=MyRepositoryStore(), tokens=MyTokenStore())
-asyncio.run(serve(services))
+asyncio.run(serve(Services(Settings(), MyStore())))
 ```
 
 A store that persists repositories holds upstream secrets and is responsible
 for protecting them at rest. `git_proxy.proxy.create_git_app` and
 `git_proxy.management.create_management_app` return the two ASGI apps if you
 want to serve them yourself.
+
+### DynamoDB
+
+`git_proxy.dynamodb.DynamoDBStore` keeps repositories and tokens in one
+DynamoDB table.
+Install the `dynamodb` extra, which adds
+[aiobotocore](https://aiobotocore.aio-libs.org/):
+
+```bash
+uv add "git-proxy[dynamodb]"    # or: pip install "git-proxy[dynamodb]"
+```
+
+```python
+import asyncio
+
+from aiobotocore.session import get_session
+
+from git_proxy.config import Settings
+from git_proxy.dynamodb import DynamoDBStore
+from git_proxy.proxy import Services
+from git_proxy.server import serve
+
+TABLE = "git-proxy"
+
+
+async def main() -> None:
+    # Region and credentials are found as by any AWS SDK.
+    async with get_session().create_client("dynamodb") as client:
+        await serve(Services(Settings(), DynamoDBStore(client, TABLE)))
+
+
+asyncio.run(main())
+```
+
+`await git_proxy.dynamodb.create_table(client, TABLE)` creates the table,
+billed per request. To create it yourself, it needs:
+
+| | Keys (all strings) | Used for |
+|---|---|---|
+| Table | `pk` (partition), `sk` (sort) | Repositories by name, tokens by id |
+| Index `token_hash` | `token_hash` (partition) | The token lookup on each Git request |
+| Index `repository` | `repository` (partition), `id` (sort) | A repository's tokens |
+
+Both indexes project all attributes. Turn on time to live for the attribute
+`ttl`, and DynamoDB removes expired tokens at no charge.
+
+- **Permissions.** The proxy needs `dynamodb:GetItem`, `PutItem`, `DeleteItem`
+  and `Query` on the table and its indexes (`table/git-proxy` and
+  `table/git-proxy/index/*`).
+- **Cost.** A Git request costs two reads: the token and its repository.
+- **Consistency.** Reads by repository name and by token id are strongly
+  consistent, and replicas can share the table. DynamoDB updates the two
+  indexes after the table, usually within a second. For that moment a revoked
+  or changed token still has its old effect on Git requests, and a new token is
+  not yet accepted or listed.
+- **Deleting a repository** removes the tokens its index lists. A token created
+  in the moment before can be missed. It stays unusable, and is removed when a
+  repository of that name is next created, unless that also happens within the
+  same moment.
+
+#### Upstream secrets
+
+By default a secret is written to the table as it is given. Encrypt the table
+at rest with a KMS key you manage and keep read access to it narrow.
+
+To also encrypt each secret before it is written, give the store a
+`KMSEncryption` with a KMS client and a symmetric key:
+
+```python
+from git_proxy.dynamodb import KMSEncryption
+
+async with (
+    get_session().create_client("dynamodb") as client,
+    get_session().create_client("kms") as kms,
+):
+    store = DynamoDBStore(client, TABLE, encryption=KMSEncryption(kms, "alias/git-proxy"))
+    await serve(Services(Settings(), store))
+```
+
+- The proxy then also needs `kms:Encrypt` and `kms:Decrypt` on the key.
+- A secret is bound to its repository's name, so it cannot be decrypted from
+  another repository's row.
+- Decrypted secrets are kept in memory. KMS is called when a process first
+  reads a secret or the secret has changed, not on every Git request.
+- A secret can be at most 4096 bytes.
+- Turned on for a table already in use, secrets stored before are still read
+  and are encrypted when next written. A store without `KMSEncryption` refuses
+  to read an encrypted secret.
 
 ## Develop
 
@@ -261,11 +345,21 @@ The acceptance tests drive the real Git CLI through the proxy against a private
 upstream. Each runs twice: against `git http-backend` (needs only Git) and
 against Gitea in Docker (skipped when Docker is not running).
 
+The store tests run against the in-memory store and against the DynamoDB
+store on [moto](https://docs.getmoto.org/), which also stands in for KMS.
+moto does not enforce every limit of DynamoDB, so run them against DynamoDB
+Local too when changing that store:
+
+```bash
+docker run --rm -d -p 8000:8000 amazon/dynamodb-local
+GIT_PROXY_TEST_DYNAMODB_URL=http://localhost:8000 just test tests/test_stores.py
+```
+
 If `git` on your `PATH` is a wrapper, point the tests at the real binary with
 `GIT_PROXY_TEST_GIT=/usr/bin/git`.
 
 ## Not included
 
-A persistent store, encryption of secrets at rest, audit logging, tokens that
-span several repositories, ref-level rules (branch, tag, force-push, delete),
-Git LFS, SSH transport, rate limiting and OpenTelemetry.
+Stores other than in-memory and DynamoDB, audit logging, tokens that span
+several repositories, ref-level rules (branch, tag, force-push, delete), Git
+LFS, SSH transport, rate limiting and OpenTelemetry.

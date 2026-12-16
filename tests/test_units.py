@@ -8,7 +8,7 @@ from pydantic import ValidationError
 
 from git_proxy.config import Settings
 from git_proxy.models import Repository, Token
-from git_proxy.stores import InMemoryTokenStore, hash_token, new_token
+from git_proxy.stores import InMemoryStore, hash_token, new_token
 
 
 def repository(**overrides) -> Repository:
@@ -155,20 +155,15 @@ def test_token_permissions_are_capped_by_the_repository():
     assert token(permissions=["read", "write"]).allows("read", read_only)
 
 
-async def test_in_memory_token_store():
-    store = InMemoryTokenStore()
+async def test_the_in_memory_store_drops_expired_tokens_when_one_is_stored():
+    store = InMemoryStore()
     live = token(id="live")
-    other = token(id="other", repository="library")
     expired = token(id="expired", expires_at=datetime.now(UTC) - timedelta(seconds=1))
-    for item in (expired, live, other):
-        await store.put(item)
+    await store.put_token(expired)
+    assert await store.get_token("expired") == expired
 
-    assert await store.get_by_hash(live.token_hash) == live
-    assert await store.get("expired") is None  # dropped when the next token was stored
-    assert await store.page("backend", after=None, limit=10) == [live]
+    await store.put_token(live)
 
-    await store.delete_for_repository("backend")
-    assert await store.get_by_hash(live.token_hash) is None
-    assert await store.get("other") == other
-    assert await store.delete("other") is True
-    assert await store.delete("other") is False
+    assert await store.get_token("expired") is None
+    assert await store.get_token_by_hash(expired.token_hash) is None
+    assert await store.page_tokens("backend", after=None, limit=10) == [live]

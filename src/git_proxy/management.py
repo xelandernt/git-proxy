@@ -68,7 +68,11 @@ class Page[T](BaseModel):
 
 Limit = Annotated[int, Query(ge=1, le=1000, description="Most items to return.")]
 After = Annotated[
-    str | None, Query(description="Return what follows this value: the 'next' of a previous page.")
+    str | None,
+    Query(
+        max_length=255,
+        description="Return what follows this value: the 'next' of a previous page.",
+    ),
 ]
 
 
@@ -88,6 +92,7 @@ def merged[M: BaseModel](current: M, update: BaseModel) -> M:
 
 def create_management_app(services: Services) -> FastAPI:
     expected = services.settings.management_token.get_secret_value().encode()
+    store = services.store
 
     def authenticate(request: Request) -> None:
         scheme, _, value = request.headers.get("authorization", "").partition(" ")
@@ -111,13 +116,13 @@ def create_management_app(services: Services) -> FastAPI:
             )
 
     async def load_repository(name: str) -> Repository:
-        repository = await services.repositories.get(name)
+        repository = await store.get_repository(name)
         if repository is None:
             raise HTTPException(404, "repository not found")
         return repository
 
     async def load_token(name: str, token_id: str) -> Token:
-        token = await services.tokens.get(token_id)
+        token = await store.get_token(token_id)
         if token is None or token.repository != name:
             raise HTTPException(404, "token not found")
         return token
@@ -141,17 +146,17 @@ def create_management_app(services: Services) -> FastAPI:
     @api.post("/repositories", status_code=201)
     async def create_repository(repository: Repository) -> RepositoryView:
         check_repository(repository)
-        if await services.repositories.get(repository.name) is not None:
+        if await store.get_repository(repository.name) is not None:
             raise HTTPException(409, f"repository {repository.name!r} already exists")
         # Tokens left behind by an earlier repository of this name must stay dead.
-        await services.tokens.delete_for_repository(repository.name)
-        await services.repositories.put(repository)
+        await store.delete_tokens_of(repository.name)
+        await store.put_repository(repository)
         return RepositoryView.of(repository)
 
     @api.get("/repositories")
     async def list_repositories(limit: Limit = 100, after: After = None) -> Page[RepositoryView]:
         """Repositories in order of name."""
-        found = await services.repositories.page(after=after, limit=limit + 1)
+        found = await store.page_repositories(after=after, limit=limit + 1)
         return page_of([RepositoryView.of(r) for r in found], limit, lambda r: r.name)
 
     @api.get("/repositories/{name}")
@@ -162,15 +167,15 @@ def create_management_app(services: Services) -> FastAPI:
     async def update_repository(name: str, update: RepositoryUpdate) -> RepositoryView:
         repository = merged(await load_repository(name), update)
         check_repository(repository)
-        await services.repositories.put(repository)
+        await store.put_repository(repository)
         return RepositoryView.of(repository)
 
     @api.delete("/repositories/{name}", status_code=204)
     async def delete_repository(name: str) -> Response:
         # The repository goes first: without it none of its tokens is accepted.
-        if not await services.repositories.delete(name):
+        if not await store.delete_repository(name):
             raise HTTPException(404, "repository not found")
-        await services.tokens.delete_for_repository(name)
+        await store.delete_tokens_of(name)
         return Response(status_code=204)
 
     @api.post("/repositories/{name}/tokens", status_code=201)
@@ -187,14 +192,14 @@ def create_management_app(services: Services) -> FastAPI:
         )
         check_expiry(token)
         check_permissions(token, repository)
-        await services.tokens.put(token)
+        await store.put_token(token)
         return CreatedToken(**TokenView.of(token).model_dump(), token=value)
 
     @api.get("/repositories/{name}/tokens")
     async def list_tokens(name: str, limit: Limit = 100, after: After = None) -> Page[TokenView]:
         """A repository's tokens in order of id."""
         await load_repository(name)
-        found = await services.tokens.page(name, after=after, limit=limit + 1)
+        found = await store.page_tokens(name, after=after, limit=limit + 1)
         return page_of([TokenView.of(t) for t in found], limit, lambda t: t.id)
 
     @api.get("/repositories/{name}/tokens/{token_id}")
@@ -214,13 +219,13 @@ def create_management_app(services: Services) -> FastAPI:
             # Not otherwise: a token wider than a since-narrowed repository is capped
             # on every request and must stay changeable, for example to extend it.
             check_permissions(token, repository)
-        await services.tokens.put(token)
+        await store.put_token(token)
         return TokenView.of(token)
 
     @api.delete("/repositories/{name}/tokens/{token_id}", status_code=204)
     async def revoke_token(name: str, token_id: str) -> Response:
         await load_token(name, token_id)
-        await services.tokens.delete(token_id)
+        await store.delete_token(token_id)
         return Response(status_code=204)
 
     app.include_router(api)
