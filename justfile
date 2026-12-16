@@ -1,10 +1,12 @@
 # List the available recipes.
-default:
-    @just --list
+[default, private]
+_:
+    @just --list --list-submodules
 
 # Install the project and its dev tools.
 install:
     uv sync
+    @just hooks
 
 # Install the git hooks (ruff and pyrefly on commit, tests on push).
 hooks:
